@@ -1,0 +1,24 @@
+UPDATE YOUR EXISTING GITHUB REPOSITORY
+
+Your repository currently stores the app under:
+TelegramChannelRelay-project/TelegramChannelRelay/
+
+1. Replace these existing files with the matching files in this ZIP:
+   - TelegramChannelRelay-project/TelegramChannelRelay/app.py
+   - TelegramChannelRelay-project/TelegramChannelRelay/requirements.txt
+   - TelegramChannelRelay-project/TelegramChannelRelay/README.md
+   - TelegramChannelRelay-project/TelegramChannelRelay/.gitignore
+
+2. Replace the workflow at the REPOSITORY ROOT:
+   .github/workflows/build-windows.yml
+   with the .github/workflows/build-windows.yml included in this ZIP.
+
+3. Commit the changes to the main branch.
+4. GitHub Actions should run automatically. Download the new TelegramChannelRelay-Windows artifact when it succeeds.
+5. Close the old app completely (use its tray Exit if already running), then replace the old EXE with the new one and launch it.
+
+IMPORTANT:
+- Do NOT delete %APPDATA%\TelegramChannelRelay. It contains your saved Telegram session, settings and relay checkpoint.
+- Keep this folder on the same Windows computer/user account to retain the login.
+- Never upload that AppData folder or its .session file to GitHub.
+- The first time you run the new version, enable the two Background operation checkboxes. It will then reconnect with your saved session and can resume automatically.

@@ -1,0 +1,4 @@
+aiohttp>=3.9,<4
+Telethon>=1.36,<2
+pystray>=0.19.5,<1
+Pillow>=10,<13
