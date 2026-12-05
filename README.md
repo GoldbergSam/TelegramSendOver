@@ -5,6 +5,10 @@ A Windows desktop utility that reads a Telegram channel using the user's own Tel
 ## What it does
 
 - Desktop interface: no command-line use for normal operation.
+- Saves the Telegram authorization session on this Windows computer, so normal restarts do not require another login code.
+- Can reconnect and resume the relay automatically when the app opens.
+- Can launch when you sign in to Windows.
+- Closing the window hides the app in the Windows system tray; the relay keeps running until you choose Exit from the tray menu.
 - Reads a private source channel that your Telegram account can already access.
 - Sends new posts through your bot into a selected group.
 - Sends to a specific forum topic using Telegram's `message_thread_id`.
@@ -40,7 +44,7 @@ On a Windows build machine with Python 3.12, double-click `build_windows.bat`. I
 - Enter the phone number for the Telegram account that can view the source channel.
 - Click **Connect Telegram account**. Enter the login code Telegram sends, then click **Verify code**. If prompted, enter your Telegram 2-step verification password and click **Verify 2FA**.
 
-The app creates a local Telegram session file. Anyone who obtains this session file may be able to access your Telegram account. Keep the app-data folder private.
+The app creates a persistent local Telegram session file. It is reused on later launches, so you normally authenticate only once on this computer. Anyone who obtains this session file may be able to access your Telegram account. Keep the app-data folder private. Do not delete `%APPDATA%\TelegramChannelRelay` or move the session file if you want to retain the login.
 
 ### 2. Bot
 
@@ -69,12 +73,21 @@ You can also type a topic ID manually. Leave the field blank to send to the Gene
 
 The bot must be able to receive commands in the destination group for topic detection. Telegram's default group privacy mode delivers commands explicitly addressed to the bot (for example `/command@this_bot`). If you have configured a webhook or another long-polling process for this bot, detection may fail. Use a dedicated bot for this app.
 
+## Background operation and automatic startup
+
+After the first successful login and relay setup, enable these options in **Background operation**:
+
+- **Reconnect and start relay automatically when this app opens**: reconnects using the saved Telegram session and resumes the configured source-to-topic relay.
+- **Launch automatically when I sign in to Windows**: adds this app to the current Windows user startup registry key. It starts hidden in the system tray.
+
+Closing the window hides it in the system tray; it does not stop the relay. Use the tray icon menu to open the app, start/stop the relay, or Exit. Exiting fully stops the app. The computer must remain powered on, awake, and connected to the internet.
+
 ## Start and stop
 
 - Click **Start relay**.
 - On the very first start for a source channel, the app sets its starting point to the latest post and waits for new posts. It does not import the old history.
 - Click **Stop relay** to pause it.
-- The app must remain open and the computer must remain online for automatic relaying to continue.
+- The app may be hidden in the system tray, but it must remain running and the computer must remain online and awake for automatic relaying to continue.
 
 ## Local data and security
 

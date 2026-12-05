@@ -1,4 +1,3 @@
-
 name: Build standalone Windows app
 
 on:
@@ -10,11 +9,9 @@ on:
 jobs:
   build:
     runs-on: windows-latest
-
     defaults:
       run:
         working-directory: TelegramChannelRelay-project/TelegramChannelRelay
-
     steps:
       - name: Check out project
         uses: actions/checkout@v4
@@ -34,6 +31,7 @@ jobs:
           pyinstaller --noconfirm --clean --onefile --windowed `
             --name TelegramChannelRelay `
             --collect-all telethon --collect-all aiohttp `
+            --collect-all pystray --collect-all PIL `
             --hidden-import=aiosignal --hidden-import=frozenlist `
             --hidden-import=multidict --hidden-import=yarl `
             app.py
@@ -43,3 +41,4 @@ jobs:
         with:
           name: TelegramChannelRelay-Windows
           path: TelegramChannelRelay-project/TelegramChannelRelay/dist/TelegramChannelRelay.exe
+          if-no-files-found: error

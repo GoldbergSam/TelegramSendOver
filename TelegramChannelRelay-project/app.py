@@ -11,12 +11,15 @@ import sys
 import tempfile
 import threading
 import time
+import argparse
 from pathlib import Path
 from typing import Any
 import tkinter as tk
 from tkinter import messagebox, ttk
 
 import aiohttp
+import pystray
+from PIL import Image, ImageDraw
 from telethon import TelegramClient, utils
 from telethon.errors import FloodWaitError, SessionPasswordNeededError
 
@@ -50,6 +53,8 @@ def load_config() -> dict[str, Any]:
         "source_chat_id": "",
         "destination_chat_id": "",
         "topic_id": "",
+        "auto_start_relay": False,
+        "launch_on_startup": False,
     }
     try:
         if CONFIG_PATH.exists():
@@ -279,6 +284,8 @@ class TelegramRelayApp:
         self.relay_future = None
         self.topic_future = None
         self.closing = False
+        self.tray_icon: pystray.Icon | None = None
+        self.background_start = "--background" in sys.argv
         self.chat_id_to_label: dict[str, str] = {}
         self.chat_label_to_id: dict[str, str] = {}
         self.config = load_config()
@@ -292,19 +299,29 @@ class TelegramRelayApp:
         self.source_var = tk.StringVar()
         self.destination_var = tk.StringVar()
         self.topic_var = tk.StringVar(value=str(self.config["topic_id"]))
-        self.status_var = tk.StringVar(value="Not connected")
+        self.status_var = tk.StringVar(value="Connecting to saved Telegram session…")
+        self.auto_relay_var = tk.BooleanVar(value=bool(self.config.get("auto_start_relay", False)))
+        self.startup_var = tk.BooleanVar(value=bool(self.config.get("launch_on_startup", False)))
 
         self._build_ui()
         self._restore_chat_selections()
-        self.root.after(150, self._process_events)
+        self.root.after(250, self._process_events)
         self._append_log(f"App data and login session are stored in: {DATA_DIR}")
+        self._ensure_tray_icon()
+        self._apply_startup_setting()
+        self.root.after(900, self._restore_saved_session)
+        if self.background_start:
+            self.root.after(1200, self.root.withdraw)
 
     def _build_ui(self) -> None:
         style = ttk.Style()
-        try:
-            style.theme_use("clam")
-        except tk.TclError:
-            pass
+        # Use the native Windows theme where available for a lighter, less dated UI.
+        for theme in ("vista", "xpnative", "clam"):
+            try:
+                style.theme_use(theme)
+                break
+            except tk.TclError:
+                continue
         style.configure("Title.TLabel", font=("Segoe UI", 18, "bold"))
         style.configure("Section.TLabelframe.Label", font=("Segoe UI", 10, "bold"))
         style.configure("Action.TButton", padding=(12, 7))
@@ -386,6 +403,17 @@ class TelegramRelayApp:
             text="No filters: all new, accessible posts are relayed. Existing history is not copied on first start.",
             wraplength=500,
         ).pack(side="right")
+        preferences = ttk.LabelFrame(outer, text="5. Background operation", padding=10, style="Section.TLabelframe")
+        preferences.pack(fill="x", pady=(0, 10))
+        ttk.Checkbutton(
+            preferences, text="Reconnect and start relay automatically when this app opens",
+            variable=self.auto_relay_var, command=self._save_preferences,
+        ).pack(anchor="w", pady=2)
+        ttk.Checkbutton(
+            preferences, text="Launch automatically when I sign in to Windows",
+            variable=self.startup_var, command=self._save_preferences,
+        ).pack(anchor="w", pady=2)
+        ttk.Label(preferences, text="Closing this window hides the app in the system tray. Use the tray menu → Exit to fully stop it.", foreground="#666666").pack(anchor="w", pady=(4, 0))
 
         logs_frame = ttk.LabelFrame(outer, text="Activity log", padding=8, style="Section.TLabelframe")
         logs_frame.pack(fill="both", expand=True)
@@ -457,7 +485,7 @@ class TelegramRelayApp:
                     return
         except queue.Empty:
             pass
-        self.root.after(150, self._process_events)
+        self.root.after(250, self._process_events)
 
     def _capture_config(self) -> dict[str, Any]:
         source_id = self.chat_label_to_id.get(self.source_var.get(), self.config.get("source_chat_id", ""))
@@ -470,6 +498,8 @@ class TelegramRelayApp:
             "source_chat_id": str(source_id or ""),
             "destination_chat_id": str(destination_id or ""),
             "topic_id": self.topic_var.get().strip(),
+            "auto_start_relay": bool(self.auto_relay_var.get()),
+            "launch_on_startup": bool(self.startup_var.get()),
         }
 
     def _save_ui_config(self) -> None:
@@ -777,18 +807,120 @@ class TelegramRelayApp:
             except Exception:
                 pass
 
+    def _save_preferences(self) -> None:
+        self._save_ui_config()
+        self._apply_startup_setting()
+
+    def _apply_startup_setting(self) -> None:
+        if sys.platform != "win32":
+            return
+        try:
+            import winreg
+            key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
+                value_name = "TelegramChannelRelay"
+                if bool(self.startup_var.get()):
+                    exe = sys.executable
+                    if getattr(sys, "frozen", False):
+                        command = f'"{exe}" --background'
+                    else:
+                        command = f'"{exe}" "{Path(__file__).resolve()}" --background'
+                    winreg.SetValueEx(key, value_name, 0, winreg.REG_SZ, command)
+                else:
+                    try:
+                        winreg.DeleteValue(key, value_name)
+                    except FileNotFoundError:
+                        pass
+        except Exception as exc:
+            self._append_log(f"Could not update Windows startup setting: {exc}")
+
+    def _make_tray_image(self):
+        image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(image)
+        draw.rounded_rectangle((4, 4, 60, 60), radius=15, fill=(35, 136, 220, 255))
+        draw.ellipse((17, 17, 47, 47), fill=(255, 255, 255, 255))
+        draw.polygon([(17, 38), (11, 53), (30, 44)], fill=(255, 255, 255, 255))
+        return image
+
+    def _ensure_tray_icon(self) -> None:
+        if self.tray_icon is not None:
+            return
+        menu = pystray.Menu(
+            pystray.MenuItem("Open Telegram Channel Relay", lambda icon, item: self.root.after(0, self._show_window), default=True),
+            pystray.MenuItem("Start relay", lambda icon, item: self.root.after(0, self.start_relay)),
+            pystray.MenuItem("Stop relay", lambda icon, item: self.root.after(0, self.stop_relay)),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Exit", lambda icon, item: self.root.after(0, self._exit_application)),
+        )
+        self.tray_icon = pystray.Icon("TelegramChannelRelay", self._make_tray_image(), "Telegram Channel Relay", menu)
+        threading.Thread(target=self.tray_icon.run, name="TelegramRelayTray", daemon=True).start()
+
+    def _show_window(self) -> None:
+        self.root.deiconify()
+        self.root.lift()
+        try:
+            self.root.focus_force()
+        except tk.TclError:
+            pass
+
     def on_close(self) -> None:
+        # Closing the window keeps the relay alive in the notification area.
+        self.root.withdraw()
+        self._ensure_tray_icon()
+        self._append_log("Window hidden. Relay continues in the system tray; choose Exit in the tray menu to stop it.")
+
+    def _restore_saved_session(self) -> None:
+        if not self.config.get("api_id") or not self.config.get("api_hash") or not self.config.get("phone"):
+            self.status_var.set("Setup required")
+            return
+        future = self.worker.submit(self._startup_connect())
+        self.relay_future = future if self.config.get("auto_start_relay") else self.relay_future
+
+        def finished(completed):
+            try:
+                completed.result()
+            except (asyncio.CancelledError,):
+                pass
+            except Exception as exc:
+                self.emit("log", f"Automatic reconnect did not complete: {exc}")
+                self.emit("status", "Reconnect needed — open the app")
+            finally:
+                if self.relay_future is future:
+                    self.relay_future = None
+        future.add_done_callback(finished)
+
+    async def _startup_connect(self) -> None:
+        api_id = int(str(self.config.get("api_id", "")).strip())
+        api_hash = str(self.config.get("api_hash", "")).strip()
+        if self.client is None:
+            self.client = TelegramClient(str(SESSION_PATH), api_id, api_hash)
+        await self.client.connect()
+        if not await self.client.is_user_authorized():
+            self.emit("status", "Telegram login required")
+            self.emit("log", "Saved Telegram session is not authorized. Open the app and complete login once.")
+            return
+        me = await self.client.get_me()
+        self.emit("log", f"Reconnected to Telegram as {getattr(me, 'username', None) or getattr(me, 'first_name', 'account')} using the saved session.")
+        if self.config.get("auto_start_relay"):
+            await self._relay_loop()
+        else:
+            self.emit("status", "Connected — relay stopped")
+
+    def _exit_application(self) -> None:
         if self.closing:
             return
-        if not messagebox.askyesno("Close Telegram Relay", "Stop the relay and close the app?"):
-            return
         self.closing = True
+        self.status_var.set("Shutting down…")
         future = self.worker.submit(self._shutdown())
 
         def finished(_future):
+            if self.tray_icon:
+                try:
+                    self.tray_icon.stop()
+                except Exception:
+                    pass
             self.worker.stop()
             self.emit("app_close")
-
         future.add_done_callback(finished)
 
 
