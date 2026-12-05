@@ -1,9 +1,0 @@
-__pycache__/
-*.py[cod]
-*.session
-*.session-journal
-*.sqlite3
-.env
-build/
-dist/
-*.spec
