@@ -1,0 +1,3 @@
+Build output from GitHub Actions: TelegramChannelRelay-Windows artifact.
+Build output locally on Windows: dist\TelegramChannelRelay.exe.
+The finished one-file executable bundles Python and application dependencies.
